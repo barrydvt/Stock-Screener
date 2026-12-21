@@ -1,1 +1,118 @@
+name: Daily stock screen
 
+on:
+  schedule:
+    - cron: "30 12 * * 1-5"    # 12:30 UTC, Monday to Friday: early morning in the US, before the market opens
+  workflow_dispatch:            # lets you start a run by hand from the Actions tab
+
+permissions:
+  contents: write               # the job saves its results back into this repository
+
+concurrency:
+  group: daily-screen
+  cancel-in-progress: false
+
+env:
+  # The open-source pipeline that turns the SEC's bulk filing data into per-company figures.
+  # It is pinned to the exact version this job was tested with.
+  PIPELINE_REPO: imrsrfer/edgar-store
+  PIPELINE_COMMIT: 337916a66cc1eb754bf89dd306380fa37e695b1e
+  STORE: ${{ github.workspace }}/_store
+
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.12
+            3.14
+
+      - name: Check that your SEC contact is set
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          if [ -z "$SEC_USER_AGENT" ]; then
+            echo "::error::Add a repository secret named SEC_USER_AGENT holding your name and email. The SEC requires a contact on every request."
+            exit 1
+          fi
+
+      - name: Get the SEC data pipeline at the tested version
+        run: |
+          git clone --quiet --filter=blob:none --no-checkout "https://github.com/$PIPELINE_REPO" pipeline
+          git -C pipeline sparse-checkout set code
+          git -C pipeline checkout --quiet "$PIPELINE_COMMIT"
+          python - <<'PY'
+          import pathlib, re
+          path = pathlib.Path("pipeline/code/edgar_lib.py")
+          text, count = re.subn(r"^USER_AGENT = .*$", 'USER_AGENT = os.environ["SEC_USER_AGENT"]',
+                                path.read_text(encoding="utf-8"), count=1, flags=re.M)
+          assert count == 1, "Could not put your SEC contact into the pipeline"
+          path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Restore company details saved by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: _store/raw/company_meta.jsonl
+          key: company-meta-${{ github.run_id }}
+          restore-keys: |
+            company-meta-
+
+      - name: Install packages
+        run: python -m pip install --quiet -r pipeline/code/requirements.txt openpyxl xlsxwriter
+
+      - name: Download SEC filing data and build the fundamentals
+        id: build
+        continue-on-error: true      # if the SEC is unreachable, the screen falls back to the published mirror
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          mkdir -p "$STORE/raw"
+          cd pipeline/code
+          python fetch_edgar.py --root "$STORE"
+          python build_facts.py --root "$STORE"
+          python gate0.py --root "$STORE"
+
+      - name: Run the screen
+        run: |
+          mkdir -p out
+          ARGS="--out out --tickers-out out/tickers.csv"
+          if [ "${{ steps.build.outcome }}" = "success" ]; then
+            ARGS="$ARGS --store $STORE"
+          else
+            echo "::warning::The SEC build failed, so this run uses the published mirror of the fundamentals instead."
+          fi
+          if [ -f latest/stock_screen.xlsx ]; then ARGS="$ARGS --prev latest/stock_screen.xlsx"; fi
+          echo "SCREEN_ARGS=$ARGS" >> "$GITHUB_ENV"
+          python screener.py $ARGS
+
+      - name: Collect analyst, insider, holder and short-interest data with OpenBB
+        continue-on-error: true      # extra columns only: the screen does not depend on them
+        timeout-minutes: 25
+        run: |
+          python3.12 -m venv obb-env
+          obb-env/bin/pip install --quiet "openbb==5.0.0"
+          obb-env/bin/python enrich.py out/tickers.csv out/enrich.csv
+
+      - name: Run the screen again with the extra data and write the summary
+        run: |
+          mkdir -p latest history
+          EXTRA=""
+          if [ -s out/enrich.csv ]; then EXTRA="--enrich out/enrich.csv"; fi
+          python screener.py $SCREEN_ARGS $EXTRA --summary latest/summary.md
+          cp out/stock_screen_*.xlsx history/
+          cp out/stock_screen_*.xlsx latest/stock_screen.xlsx
+          cat latest/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the results to the repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest history
+          git commit --quiet -m "Stock screen $(date -u +%F)" || echo "Nothing new to save"
+          git push --quiet
