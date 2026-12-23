@@ -1,10 +1,12 @@
-# Stock screen 2026-12-22
+# Stock screen 2026-12-23
 
-Closes dated 2026-12-21. Fundamentals dated 2026-12-22. 15 stocks pass the value list and 27 pass the early-growth list.
+Closes dated 2026-12-21. Fundamentals dated 2026-12-23. 15 stocks pass the value list and 27 pass the early-growth list.
 
 Price target = 24.5x earnings power per share (15% growth for 5 years, 15x exit multiple, 10% discount rate). Green = price below target, red = price above.
 
 Growth priced in = the yearly growth today's price already assumes under the same formula. Green = below the company's own revenue growth, red = above.
+
+**Warnings:** Closes are dated 2026-12-21: 1 trading day behind the last completed session (2026-12-22). Prices, market caps, targets and the valuation gates are that old.
 
 ## Top 10 value
 
@@ -38,7 +40,7 @@ Growth priced in = the yearly growth today's price already assumes under the sam
 
 ## Changes since the previous run
 
-- **Value** - added: none; dropped: INOD; new in top10: EAT; left top10: INOD
-- **Growth** - added: none; dropped: ALB, AMSC, CXDO, EVER, INOD, RFIL; new in top10: NPK, PAY, PNTG, QNST; left top10: AMSC, CXDO, EVER, INOD
+- **Value** - added: none; dropped: none; new in top10: none; left top10: none
+- **Growth** - added: none; dropped: none; new in top10: none; left top10: none
 
 These are the highest scorers against fixed criteria and a fixed price-target formula. They are not recommendations or forecasts.
